@@ -1,0 +1,1273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>LiveBid Arena - Live Player Auction</title>
+<!--
+  ============================================================================
+  LiveBid Arena - single-file live auction (Firebase Auth + Realtime Database)
+  ============================================================================
+  QUICK SETUP (also available inside the app: header -> "Help")
+  1. Firebase Console -> Authentication -> Sign-in method: enable Email/Password
+     and Google. Then Authentication -> Settings -> Authorized domains: add the
+     domain you host on (e.g. yourname.github.io).
+  2. Firebase Console -> Build -> Realtime Database -> Create database.
+     If its URL is not https://test-c446c-default-rtdb.firebaseio.com, edit the
+     `databaseURL` value in firebaseConfig below (the Data tab shows the URL).
+  3. Realtime Database -> Rules: paste the rules shown in the in-app Help dialog.
+  4. SET THE FIRST ADMIN: sign in once, open Help and copy "Your UID". In
+     Realtime Database -> Data add:   admins -> <your UID> : true
+     (If no admin exists yet, a "Claim Admin" banner appears for the first user
+      who clicks it; after that only admins can add admins.)
+  5. Admin tab -> pick two registered users as Leaders + budgets, add players,
+     then run the auction from the Auction tab.
+  ============================================================================
+-->
+<style>
+:root{
+  --bg:#0b1020;--card:#151e3b;--card2:#1b2650;--line:#2a3766;--txt:#eef2ff;--mut:#98a5d0;
+  --pri:#6c8cff;--pri2:#8a5cff;--ok:#2fd29a;--warn:#ffb84d;--bad:#ff5d7a;--gold:#ffd166;--r:16px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{max-width:100%;overflow-x:hidden}
+body{
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--txt);min-height:100vh;line-height:1.45;
+  background:radial-gradient(1100px 560px at 8% -10%,rgba(76,98,210,.28),transparent),radial-gradient(900px 500px at 100% 0,rgba(120,60,170,.22),transparent),var(--bg);
+  -webkit-text-size-adjust:100%;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+img{max-width:100%;display:block}
+h1,h2,h3{line-height:1.2}
+.muted{color:var(--mut)}
+.small{font-size:.82rem}
+.center{text-align:center}
+.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.wrapword{overflow-wrap:anywhere;word-break:break-word}
+
+/* ---------- Header ---------- */
+.top{position:sticky;top:0;z-index:30;background:rgba(11,16,32,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.top-in{max-width:1500px;margin:0 auto;padding:10px 16px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"brand nav user";align-items:center;gap:12px}
+.brand{grid-area:brand;display:flex;align-items:center;gap:10px;min-width:0}
+.logo{font-size:1.6rem}
+.bt{font-weight:800;letter-spacing:.2px}
+.bs{font-size:.74rem;color:var(--mut)}
+.tabs{grid-area:nav;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;min-width:0}
+.tab{background:transparent;border:1px solid transparent;color:var(--mut);padding:8px 16px;border-radius:999px;cursor:pointer;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.tab:hover{color:var(--txt);background:rgba(255,255,255,.05)}
+.tab.active{background:linear-gradient(135deg,var(--pri),var(--pri2));color:#fff}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--bad);animation:pulse 1.2s infinite}
+.userbox{grid-area:user;display:flex;align-items:center;gap:8px;min-width:0}
+.userbox .uname{max-width:150px;font-weight:600;font-size:.9rem}
+.av{width:36px;height:36px;border-radius:50%;object-fit:cover;flex:none;background:#26305f}
+.av.lg{width:52px;height:52px}
+
+/* ---------- Layout ---------- */
+.wrap{max-width:1500px;margin:0 auto;padding:16px;width:100%}
+.card{background:linear-gradient(180deg,var(--card),#121a35);border:1px solid var(--line);border-radius:var(--r);padding:16px;min-width:0}
+.card+.card{margin-top:16px}
+.card h3{font-size:1.02rem;margin-bottom:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.auc-grid{display:grid;gap:16px;grid-template-columns:300px minmax(0,1fr) 340px;grid-template-areas:"left board right";align-items:start}
+.area-left{grid-area:left;min-width:0}.area-board{grid-area:board;min-width:0}.area-right{grid-area:right;min-width:0}
+.adm-grid{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.adm-grid>.card{margin-top:0}
+.span2{grid-column:1/-1}
+.res-grid{display:grid;gap:16px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.res-grid>.card{margin-top:0}
+.stats{display:grid;gap:12px;grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;text-align:center;min-width:0}
+.stat b{display:block;font-size:1.5rem}
+.stat span{font-size:.78rem;color:var(--mut)}
+@media(max-width:1100px){
+  .auc-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"board board" "left right"}
+  .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:820px){
+  .adm-grid,.res-grid{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:720px){
+  .top-in{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"brand user" "nav nav";gap:8px}
+  .tabs{justify-content:stretch}.tab{flex:1;justify-content:center;padding:8px 6px}
+  .userbox .uname{display:none}
+  .auc-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"board" "left" "right"}
+  .wrap{padding:12px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
+/* ---------- Controls ---------- */
+.btn{border:1px solid var(--line);background:var(--card2);color:var(--txt);padding:10px 16px;border-radius:12px;cursor:pointer;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;transition:transform .08s,filter .15s;max-width:100%;text-align:center}
+.btn:hover:not(:disabled){filter:brightness(1.15)}
+.btn:active:not(:disabled){transform:scale(.97)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.pri{background:linear-gradient(135deg,var(--pri),var(--pri2));border-color:transparent;color:#fff}
+.btn.ok{background:linear-gradient(135deg,#1fb98a,#2fd29a);border-color:transparent;color:#06281e}
+.btn.bad{background:rgba(255,93,122,.14);border-color:rgba(255,93,122,.5);color:#ff9bb0}
+.btn.warn{background:rgba(255,184,77,.14);border-color:rgba(255,184,77,.5);color:#ffd08a}
+.btn.ghost{background:transparent}
+.btn.sm{padding:6px 10px;font-size:.8rem;border-radius:9px}
+.btn.big{padding:14px 18px;font-size:1.05rem}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:12px;min-width:0}
+.field>label{font-size:.82rem;color:var(--mut);font-weight:600}
+.inp{width:100%;background:#0e1531;border:1px solid var(--line);border-radius:11px;padding:10px 12px;outline:none;min-width:0}
+.inp:focus{border-color:var(--pri);box-shadow:0 0 0 3px rgba(108,140,255,.2)}
+select.inp{appearance:auto}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+@media(max-width:520px){.row2{grid-template-columns:minmax(0,1fr)}}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:.72rem;font-weight:800;letter-spacing:.4px;background:#26305f;color:#cdd7ff;white-space:nowrap}
+.badge.live{background:rgba(255,93,122,.2);color:#ff9bb0;border:1px solid rgba(255,93,122,.5)}
+.badge.ok{background:rgba(47,210,154,.16);color:#7ff0c8}
+.badge.warn{background:rgba(255,184,77,.16);color:#ffd08a}
+.badge.mut{background:#232c58;color:var(--mut)}
+.badge.gold{background:rgba(255,209,102,.16);color:var(--gold)}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.spin{width:16px;height:16px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:rot .7s linear infinite;display:inline-block}
+@keyframes rot{to{transform:rotate(360deg)}}
+.notice{background:rgba(108,140,255,.1);border:1px dashed rgba(108,140,255,.45);border-radius:12px;padding:12px;font-size:.92rem;color:#c5d0ff}
+.notice.err{background:rgba(255,93,122,.1);border-color:rgba(255,93,122,.5);color:#ffb4c2}
+.notice.warn{background:rgba(255,184,77,.1);border-color:rgba(255,184,77,.5);color:#ffd9a0}
+.banner{max-width:1500px;margin:12px auto 0;padding:0 16px}
+.banner .notice{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.empty{text-align:center;padding:26px 12px;color:var(--mut)}
+.empty .ic{font-size:2.2rem;margin-bottom:6px}
+.empty b{display:block;color:var(--txt);margin-bottom:4px}
+
+/* ---------- Board ---------- */
+.board-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.player-stage{display:grid;grid-template-columns:minmax(0,250px) minmax(0,1fr);gap:20px;align-items:center}
+.pimg{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:18px;border:2px solid var(--line);background:#26305f}
+.pname{font-size:clamp(1.4rem,3.2vw,2.2rem);font-weight:800;overflow-wrap:anywhere}
+.price-box{margin:12px 0 6px;background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
+.lbl{font-size:.74rem;text-transform:uppercase;letter-spacing:.8px;color:var(--mut);font-weight:700}
+.price{font-size:clamp(2.4rem,7vw,4.4rem);font-weight:900;color:var(--gold);line-height:1.05;word-break:break-all}
+.leadline{font-size:1.02rem;margin:6px 0 10px;overflow-wrap:anywhere}
+.hold{margin-top:6px}
+.hold-head{display:flex;justify-content:space-between;font-size:.82rem;color:var(--mut);font-weight:700;margin-bottom:5px}
+.hold-head #holdText{color:var(--txt);font-variant-numeric:tabular-nums}
+.bar{height:12px;border-radius:99px;background:#0e1531;border:1px solid var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:100%;background:linear-gradient(90deg,var(--ok),var(--warn));transition:width .12s linear}
+.bar i.danger{background:linear-gradient(90deg,var(--warn),var(--bad))}
+.bid-zone{margin-top:18px;padding-top:16px;border-top:1px dashed var(--line)}
+.bid-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-bottom:10px}
+.custom-bid{display:flex;gap:8px;flex-wrap:wrap}
+.custom-bid .inp{flex:1 1 140px}
+@media(max-width:720px){
+  .player-stage{grid-template-columns:minmax(0,1fr);text-align:center;justify-items:center}
+  .pimg{max-width:230px}
+  .pinfo{width:100%}
+}
+.strip{margin-bottom:16px}
+.strip-title{font-weight:800;margin-bottom:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.last-card{margin-top:14px}
+
+/* ---------- Leaders / lists ---------- */
+.lcard{background:rgba(0,0,0,.2);border:1px solid var(--line);border-radius:14px;padding:12px;min-width:0}
+.lcard+.lcard{margin-top:12px}
+.lcard.lead{border-color:var(--gold);box-shadow:0 0 0 2px rgba(255,209,102,.25)}
+.lhead{display:flex;align-items:center;gap:10px;min-width:0}
+.lmeta{min-width:0;flex:1}
+.lname{font-weight:800;overflow-wrap:anywhere}
+.lnum{font-size:2rem;font-weight:900;color:var(--ok);line-height:1.1}
+.lbud{margin-top:10px}
+.lsub{display:flex;justify-content:space-between;gap:8px;font-size:.82rem;color:var(--mut);margin-top:4px;flex-wrap:wrap}
+.mini{margin-top:10px;max-height:150px;overflow-y:auto;font-size:.86rem}
+.mini div{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-top:1px solid rgba(255,255,255,.06)}
+.mini div span:first-child{min-width:0;overflow-wrap:anywhere}
+.log{max-height:300px;overflow-y:auto}
+.log .it{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;font-size:.9rem}
+.log .it:nth-child(odd){background:rgba(255,255,255,.03)}
+.log .it.top1{background:rgba(255,209,102,.12);border:1px solid rgba(255,209,102,.4)}
+.log .it b{color:var(--gold);white-space:nowrap}
+.log .it .who{min-width:0;overflow-wrap:anywhere}
+.li{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06);flex-wrap:wrap;min-width:0}
+.li:first-child{border-top:0}
+.li .av{width:34px;height:34px}
+.li .grow{flex:1 1 140px;min-width:0;overflow-wrap:anywhere}
+.li .acts{display:flex;gap:6px;flex-wrap:wrap}
+.scroll{max-height:420px;overflow-y:auto}
+.users-list{max-height:240px;overflow-y:auto;border:1px solid var(--line);border-radius:12px;padding:6px 10px;background:#0e1531;margin-bottom:10px}
+.users-list label{display:flex;gap:10px;align-items:center;padding:7px 0;cursor:pointer;border-top:1px solid rgba(255,255,255,.05);min-width:0}
+.users-list label:first-child{border-top:0}
+.users-list input{width:18px;height:18px;flex:none}
+.photo-pick{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.photo-pick .prev{width:72px;height:72px;border-radius:14px;object-fit:cover;border:1px solid var(--line);background:#26305f}
+.file-btn{position:relative;overflow:hidden}
+.file-btn input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.tag{font-size:.7rem;padding:2px 8px;border-radius:99px;background:#232c58;color:var(--mut)}
+pre.code{background:#0a0f24;border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto;font-size:.78rem;max-height:260px;white-space:pre;max-width:100%}
+
+/* ---------- Auth ---------- */
+.auth-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px}
+.auth-card{width:100%;max-width:430px}
+.auth-card h1{font-size:1.7rem;text-align:center;margin-bottom:4px}
+.seg{display:flex;background:#0e1531;border:1px solid var(--line);border-radius:12px;padding:4px;margin:16px 0}
+.seg button{flex:1;border:0;background:transparent;padding:8px;border-radius:9px;cursor:pointer;font-weight:700;color:var(--mut)}
+.seg button.on{background:var(--card2);color:var(--txt)}
+.or{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:.8rem;margin:14px 0}
+.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+.splash{min-height:70vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:var(--mut);text-align:center;padding:20px}
+.splash .spin{width:34px;height:34px;border-width:3px}
+
+/* ---------- Modal & toast ---------- */
+.modal-bg{position:fixed;inset:0;background:rgba(3,6,18,.75);z-index:60;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto}
+.modal{width:100%;max-width:760px;margin:20px auto}
+.modal ol{padding-left:20px;display:grid;gap:8px;margin-bottom:12px}
+.modal li{overflow-wrap:anywhere}
+.uidbox{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#0e1531;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:6px 0}
+.uidbox code{overflow-wrap:anywhere;flex:1 1 200px;font-size:.84rem}
+#toasts{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:8px;align-items:center;width:calc(100vw - 24px);max-width:460px;pointer-events:none}
+.toast{pointer-events:auto;width:100%;padding:12px 14px;border-radius:12px;background:#222c5a;border:1px solid var(--line);box-shadow:0 8px 30px rgba(0,0,0,.5);font-size:.92rem;overflow-wrap:anywhere;transition:opacity .3s,transform .3s}
+.toast.ok{background:#12382e;border-color:#1f7a5f}
+.toast.err{background:#44182a;border-color:#a8344f}
+.toast.sold{background:linear-gradient(135deg,#6b4d00,#9a6d00);border-color:var(--gold);font-weight:700}
+.toast.out{opacity:0;transform:translateY(8px)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toasts"></div>
+<noscript><div style="padding:24px;text-align:center">JavaScript is required to run this app.</div></noscript>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
+  updateProfile, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendPasswordResetEmail
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {
+  getDatabase, ref, onValue, set, update, get, push, runTransaction, serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+/* ===================== CONFIG ===================== */
+const firebaseConfig = {
+  apiKey: "AIzaSyApnwhpNC1yb9HU5qSeiJT42QNKKmoKpoE",
+  authDomain: "test-c446c.firebaseapp.com",
+  projectId: "test-c446c",
+  storageBucket: "test-c446c.firebasestorage.app",
+  messagingSenderId: "927638849632",
+  appId: "1:927638849632:web:ede9246a6672b7e15f5b05",
+  measurementId: "G-YT5D1679R5",
+  // Realtime Database URL. Default for US region. If your database lives elsewhere, copy the
+  // exact URL from Firebase Console -> Realtime Database -> Data (e.g.
+  // https://test-c446c-default-rtdb.europe-west1.firebasedatabase.app or ...asia-southeast1...).
+  databaseURL: "https://test-c446c-default-rtdb.firebaseio.com"
+};
+const IMGBB_KEY = "d16c91cb48154a48ef70f6b528dfa565";
+const IMGBB_URL = "https://api.imgbb.com/1/upload?key=" + IMGBB_KEY;
+const BASE_PRICE = 1000;      // starting price (points)
+const HOLD_MS = 3000;         // counter-bid window
+const QUICK_INC = [720, 1000];// quick bid increments
+const MAX_IMG_BYTES = 10 * 1024 * 1024;
+
+const RULES_TEXT = `{
+  "rules": {
+    ".read": "auth != null",
+    "users":   { "$uid": { ".write": "auth != null && (auth.uid === $uid || root.child('admins/' + auth.uid).val() === true)" } },
+    "admins":  { ".write": "auth != null && (!root.child('admins').exists() || root.child('admins/' + auth.uid).val() === true)" },
+    "leaders": { ".write": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('leaders/' + auth.uid).exists())" },
+    "players": { ".write": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('leaders/' + auth.uid).exists())" },
+    "auction": { ".write": "auth != null && (root.child('admins/' + auth.uid).val() === true || root.child('leaders/' + auth.uid).exists())" }
+  }
+}`;
+
+/* ===================== FIREBASE INIT ===================== */
+let app, auth, db, initError = "";
+try {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getDatabase(app);
+} catch (e) { initError = e.message || String(e); console.error(e); }
+
+/* ===================== STATE ===================== */
+const S = {
+  user: null, authReady: false, authMode: "signin", authBusy: false, authError: "", authInfo: "",
+  loaded: {}, users: {}, admins: {}, leaders: {}, players: {}, cur: { status: "idle" }, bids: {}, last: null,
+  offset: 0, online: true, tab: "auction", dbError: "", slow: false, help: false,
+  customFile: null, customPreview: "", busy: {}, bidBusy: false
+};
+const DATA_KEYS = ["users", "admins", "leaders", "players", "cur", "bids", "last"];
+let signupBusy = false, finalizing = false, lastFinTry = 0, unsubs = [], slowTimer = null;
+let lastToastKey = "", lastToastTs = 0, lastInit = false;
+
+/* ===================== HELPERS ===================== */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = n => Number(n || 0).toLocaleString("en-US");
+const nowSrv = () => Date.now() + (S.offset || 0);
+const DEFAULT_AVATAR = "data:image/svg+xml;utf8," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b4a8f"/><stop offset="1" stop-color="#6a3fb0"/></linearGradient></defs><rect width="120" height="120" fill="url(#g)"/><circle cx="60" cy="46" r="20" fill="#dfe6ff" opacity=".9"/><path d="M20 108c3-22 20-34 40-34s37 12 40 34z" fill="#dfe6ff" opacity=".9"/></svg>');
+const img = (url, cls = "", alt = "") =>
+  `<img class="${esc(cls)}" src="${esc(url || DEFAULT_AVATAR)}" alt="${esc(alt)}" loading="lazy" referrerpolicy="no-referrer">`;
+document.addEventListener("error", e => {
+  const t = e.target;
+  if (t && t.tagName === "IMG" && !t.dataset.fb) { t.dataset.fb = "1"; t.src = DEFAULT_AVATAR; }
+}, true);
+
+function toast(msg, type = "info", ms = 3800) {
+  const box = $("#toasts"); if (!box) return;
+  const d = document.createElement("div");
+  d.className = "toast " + type; d.textContent = msg; box.appendChild(d);
+  setTimeout(() => { d.classList.add("out"); setTimeout(() => d.remove(), 320); }, ms);
+}
+function errText(e) {
+  const m = (e && (e.message || e.code)) || String(e);
+  if (e && (e.code === "PERMISSION_DENIED" || /permission[_ ]denied/i.test(m)))
+    return "Permission denied. Check the database rules and that your account has the right role (see Help).";
+  return m;
+}
+async function safe(label, fn) {
+  try { return await fn(); }
+  catch (e) { console.error(label, e); toast(label + ": " + errText(e), "err", 5500); }
+}
+const nameOf = u => (u && (u.name || u.email)) || "Unknown";
+const emptyState = (ic, title, text) => `<div class="empty"><div class="ic">${ic}</div><b>${esc(title)}</b>${esc(text || "")}</div>`;
+const timeStr = ts => ts ? new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+
+/* ----- derived data ----- */
+const isAdmin = () => !!(S.user && S.admins[S.user.uid] === true);
+const myLeader = () => (S.user && S.leaders[S.user.uid]) || null;
+const leadersList = () => Object.values(S.leaders).filter(Boolean).sort((a, b) => (a.slot || 9) - (b.slot || 9));
+const playersList = () => Object.entries(S.players).filter(([, p]) => p).map(([id, p]) => ({ id, ...p }));
+const queue = () => playersList().filter(p => p.status === "pool").sort((a, b) => (a.order || 0) - (b.order || 0) || (a.createdAt || 0) - (b.createdAt || 0));
+const teamOf = uid => playersList().filter(p => p.status === "sold" && p.soldTo === uid).sort((a, b) => (a.soldAt || 0) - (b.soldAt || 0));
+const spentOf = uid => teamOf(uid).reduce((s, p) => s + (Number(p.soldPrice) || 0), 0);
+const usersList = () => Object.entries(S.users).filter(([, u]) => u).map(([uid, u]) => ({ uid, ...u })).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+const boardPlayer = () => (S.cur && S.cur.playerId && S.cur.status !== "idle") ? S.players[S.cur.playerId] : null;
+
+/* ===================== RENDER ENGINE ===================== */
+let rafId = 0;
+function scheduleRender() { if (rafId) return; rafId = requestAnimationFrame(() => { rafId = 0; render(); }); }
+
+function setHTML(el, html) {
+  const vals = {};
+  el.querySelectorAll("input[id],select[id],textarea[id]").forEach(n => {
+    if (n.type === "file") return;
+    vals[n.id] = (n.type === "checkbox" || n.type === "radio") ? { c: n.checked } : { v: n.value };
+  });
+  const sc = {};
+  el.querySelectorAll("[data-sid]").forEach(n => { sc[n.dataset.sid] = n.scrollTop; });
+  const act = document.activeElement;
+  let fid = null, s0 = null, s1 = null;
+  if (act && act.id && el.contains(act)) { fid = act.id; try { s0 = act.selectionStart; s1 = act.selectionEnd; } catch (_) {} }
+  el.innerHTML = html;
+  for (const id in vals) {
+    const n = document.getElementById(id); if (!n) continue;
+    const v = vals[id];
+    if ("c" in v) n.checked = v.c;
+    else if (n.tagName === "SELECT") { if ([...n.options].some(o => o.value === v.v)) n.value = v.v; }
+    else n.value = v.v;
+  }
+  el.querySelectorAll("[data-sid]").forEach(n => { if (sc[n.dataset.sid] != null) n.scrollTop = sc[n.dataset.sid]; });
+  if (fid) {
+    const n = document.getElementById(fid);
+    if (n) { try { n.focus({ preventScroll: true }); if (s0 != null) n.setSelectionRange(s0, s1); } catch (_) {} }
+  }
+}
+
+function render() {
+  const root = $("#app"); if (!root) return;
+  let html;
+  if (initError) html = `<div class="auth-wrap"><div class="card auth-card"><h3>Firebase failed to start</h3><div class="notice err wrapword">${esc(initError)}</div></div></div>`;
+  else if (!S.authReady) html = `<div class="splash"><div class="spin"></div>Starting LiveBid Arena…</div>`;
+  else if (!S.user) html = loginHTML();
+  else html = appHTML();
+  setHTML(root, html);
+  tickUI();
+}
+
+/* ===================== AUTH VIEW ===================== */
+function loginHTML() {
+  const su = S.authMode === "signup";
+  return `<div class="auth-wrap"><div class="card auth-card">
+    <div class="center" style="font-size:2.4rem">🔨</div>
+    <h1>LiveBid Arena</h1>
+    <p class="muted center small">Sign in to join the live player auction</p>
+    <div class="seg">
+      <button data-action="auth-mode" data-mode="signin" class="${su ? "" : "on"}">Sign in</button>
+      <button data-action="auth-mode" data-mode="signup" class="${su ? "on" : ""}">Create account</button>
+    </div>
+    ${su ? `<div class="field"><label for="authName">Display name</label><input id="authName" class="inp" maxlength="40" autocomplete="name" placeholder="Your name"></div>` : ""}
+    <div class="field"><label for="authEmail">Email</label><input id="authEmail" type="email" class="inp" autocomplete="email" placeholder="you@example.com"></div>
+    <div class="field"><label for="authPass">Password</label><input id="authPass" type="password" class="inp" autocomplete="${su ? "new-password" : "current-password"}" placeholder="${su ? "At least 6 characters" : "Your password"}"></div>
+    ${S.authError ? `<div class="notice err wrapword" style="margin-bottom:12px">${esc(S.authError)}</div>` : ""}
+    ${S.authInfo ? `<div class="notice wrapword" style="margin-bottom:12px">${esc(S.authInfo)}</div>` : ""}
+    <button class="btn pri big" style="width:100%" data-action="auth-submit" ${S.authBusy ? "disabled" : ""}>${S.authBusy ? '<span class="spin"></span> Please wait…' : (su ? "Create account" : "Sign in")}</button>
+    <div class="or">or</div>
+    <button class="btn" style="width:100%" data-action="auth-google" ${S.authBusy ? "disabled" : ""}>🌐 Continue with Google</button>
+    ${su ? "" : `<div class="center" style="margin-top:14px"><button class="btn ghost sm" data-action="auth-reset">Forgot password?</button></div>`}
+  </div></div>`;
+}
+function friendlyAuthError(e) {
+  const c = (e && e.code) || "";
+  const map = {
+    "auth/invalid-email": "That email address looks invalid.",
+    "auth/user-not-found": "No account found with that email.",
+    "auth/wrong-password": "Incorrect password.",
+    "auth/invalid-credential": "Incorrect email or password.",
+    "auth/email-already-in-use": "An account with this email already exists. Try signing in.",
+    "auth/weak-password": "Password is too weak (minimum 6 characters).",
+    "auth/too-many-requests": "Too many attempts. Please wait a bit and try again.",
+    "auth/network-request-failed": "Network error. Check your connection and try again.",
+    "auth/unauthorized-domain": "This domain is not authorized in Firebase Authentication. Add it under Authentication -> Settings -> Authorized domains.",
+    "auth/operation-not-allowed": "This sign-in method is not enabled in Firebase Authentication -> Sign-in method.",
+    "auth/user-disabled": "This account has been disabled."
+  };
+  return map[c] || (e && e.message) || "Authentication failed.";
+}
+async function doAuth() {
+  const email = ($("#authEmail")?.value || "").trim(), pass = $("#authPass")?.value || "";
+  const name = ($("#authName")?.value || "").trim();
+  const su = S.authMode === "signup";
+  S.authInfo = "";
+  if (!email || !pass) { S.authError = "Please enter your email and password."; return scheduleRender(); }
+  if (su && name.length < 2) { S.authError = "Please enter a display name (at least 2 characters)."; return scheduleRender(); }
+  if (su && pass.length < 6) { S.authError = "Password must be at least 6 characters."; return scheduleRender(); }
+  S.authBusy = true; S.authError = ""; scheduleRender();
+  try {
+    if (su) {
+      signupBusy = true;
+      const cred = await createUserWithEmailAndPassword(auth, email, pass);
+      await updateProfile(cred.user, { displayName: name });
+      await writeProfile(cred.user, name);
+    } else {
+      await signInWithEmailAndPassword(auth, email, pass);
+    }
+  } catch (e) { S.authError = friendlyAuthError(e); }
+  finally { signupBusy = false; S.authBusy = false; scheduleRender(); }
+}
+async function doGoogle() {
+  S.authBusy = true; S.authError = ""; S.authInfo = ""; scheduleRender();
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) {
+    if (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment") {
+      try { await signInWithRedirect(auth, new GoogleAuthProvider()); return; } catch (e2) { e = e2; }
+    }
+    if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") S.authError = friendlyAuthError(e);
+  } finally { S.authBusy = false; scheduleRender(); }
+}
+async function doReset() {
+  const email = ($("#authEmail")?.value || "").trim();
+  if (!email) { S.authError = "Enter your email above first, then click 'Forgot password?'."; S.authInfo = ""; return scheduleRender(); }
+  try { await sendPasswordResetEmail(auth, email); S.authError = ""; S.authInfo = "Password reset email sent. Check your inbox."; }
+  catch (e) { S.authError = friendlyAuthError(e); S.authInfo = ""; }
+  scheduleRender();
+}
+async function writeProfile(user, nameOverride) {
+  try {
+    await update(ref(db, "users/" + user.uid), {
+      name: nameOverride || user.displayName || (user.email || "User").split("@")[0],
+      email: user.email || "", photoURL: user.photoURL || "", lastLogin: serverTimestamp()
+    });
+  } catch (e) { console.warn("Profile write failed", e); }
+}
+
+/* ===================== LISTENERS ===================== */
+function listen(path, key, tf) {
+  const un = onValue(ref(db, path), snap => {
+    const v = snap.val();
+    S[key] = tf ? tf(v) : (v || {});
+    S.loaded[key] = true; S.dbError = "";
+    if (key === "last") onLastChanged();
+    scheduleRender();
+  }, err => {
+    console.error("DB listen error", path, err);
+    S.dbError = (err.code === "PERMISSION_DENIED" || /permission/i.test(err.message || "")) ? "perm" : "other";
+    S.dbErrMsg = err.message || String(err);
+    scheduleRender();
+  });
+  unsubs.push(un);
+}
+function startListeners() {
+  stopListeners();
+  S.slow = false;
+  slowTimer = setTimeout(() => { if (!DATA_KEYS.every(k => S.loaded[k])) { S.slow = true; scheduleRender(); } }, 10000);
+  unsubs.push(onValue(ref(db, ".info/serverTimeOffset"), s => { S.offset = Number(s.val()) || 0; }));
+  unsubs.push(onValue(ref(db, ".info/connected"), s => { S.online = s.val() === true; scheduleRender(); }));
+  listen("users", "users"); listen("admins", "admins"); listen("leaders", "leaders"); listen("players", "players");
+  listen("auction/current", "cur", v => v || { status: "idle" });
+  listen("auction/bids", "bids"); listen("auction/last", "last", v => v || null);
+}
+function stopListeners() {
+  unsubs.forEach(u => { try { u(); } catch (_) {} }); unsubs = [];
+  if (slowTimer) { clearTimeout(slowTimer); slowTimer = null; }
+}
+function resetData() {
+  Object.assign(S, { loaded: {}, users: {}, admins: {}, leaders: {}, players: {}, cur: { status: "idle" }, bids: {}, last: null,
+    dbError: "", slow: false, help: false, tab: "auction", customFile: null, busy: {} });
+  if (S.customPreview) { try { URL.revokeObjectURL(S.customPreview); } catch (_) {} S.customPreview = ""; }
+  lastInit = false; lastToastKey = "";
+}
+function onLastChanged() {
+  const l = S.last;
+  const key = l ? [l.type, l.playerId, l.leaderUid, l.price].join("|") : "";
+  const ts = l ? Number(l.ts) || 0 : 0;
+  if (lastInit && l && (key !== lastToastKey || Math.abs(ts - lastToastTs) > 5000)) {
+    if (l.type === "sold") toast(`SOLD! ${l.playerName} → ${l.leaderName} for ${fmt(l.price)} pts`, "sold", 6000);
+    else if (l.type === "unsold") toast(`${l.playerName} went unsold`, "info", 4000);
+  }
+  lastToastKey = key; lastToastTs = ts; lastInit = true;
+}
+
+if (!initError) {
+  onAuthStateChanged(auth, user => {
+    S.authReady = true;
+    if (user) {
+      S.user = user;
+      if (!signupBusy) writeProfile(user);
+      startListeners();
+    } else {
+      S.user = null; stopListeners(); resetData();
+    }
+    scheduleRender();
+  }, err => { S.authReady = true; S.authError = friendlyAuthError(err); scheduleRender(); });
+}
+
+/* ===================== APP SHELL ===================== */
+function roleBadges() {
+  const b = [];
+  if (isAdmin()) b.push('<span class="badge gold">ADMIN</span>');
+  if (myLeader()) b.push('<span class="badge ok">LEADER</span>');
+  if (!b.length) b.push('<span class="badge mut">SPECTATOR</span>');
+  return b.join(" ");
+}
+function appHTML() {
+  const loaded = DATA_KEYS.every(k => S.loaded[k]);
+  const admin = isAdmin();
+  let main;
+  if (S.dbError === "perm") main = permCard();
+  else if (!loaded) main = loadingCard();
+  else {
+    if (S.tab === "admin" && !admin) S.tab = "auction";
+    main = S.tab === "results" ? viewResults() : S.tab === "admin" ? viewAdmin() : viewAuction();
+  }
+  const live = S.cur && (S.cur.status === "bidding" || S.cur.status === "closing");
+  const noAdmin = loaded && !admin && Object.keys(S.admins || {}).length === 0;
+  const nm = S.user.displayName || (S.user.email || "User").split("@")[0];
+  return `<header class="top"><div class="top-in">
+    <div class="brand"><span class="logo">🔨</span><div><div class="bt">LiveBid Arena</div><div class="bs">Live player auction</div></div></div>
+    <nav class="tabs">
+      <button class="tab ${S.tab === "auction" ? "active" : ""}" data-action="tab" data-tab="auction">${live ? '<span class="dot"></span>' : ""}Auction</button>
+      <button class="tab ${S.tab === "results" ? "active" : ""}" data-action="tab" data-tab="results">Results</button>
+      ${admin ? `<button class="tab ${S.tab === "admin" ? "active" : ""}" data-action="tab" data-tab="admin">Admin</button>` : ""}
+    </nav>
+    <div class="userbox">
+      ${img(S.user.photoURL || (S.users[S.user.uid] || {}).photoURL, "av", nm)}
+      <div style="min-width:0"><div class="uname ellipsis">${esc(nm)}</div><div>${roleBadges()}</div></div>
+      <button class="btn sm ghost" data-action="help" title="Setup help">?</button>
+      <button class="btn sm" data-action="logout">Sign out</button>
+    </div>
+  </div></header>
+  ${loaded && !S.online ? `<div class="banner"><div class="notice warn">⚠️ You are offline. Reconnecting… bids cannot be placed until the connection is back.</div></div>` : ""}
+  ${noAdmin ? `<div class="banner"><div class="notice warn"><span>No Admin has been set up yet. If you are the organizer, claim the Admin role now (works only while no admin exists).</span><button class="btn warn sm" data-action="claim-admin">Claim Admin</button></div></div>` : ""}
+  <main class="wrap">${main}</main>
+  ${S.help ? helpModal() : ""}`;
+}
+function loadingCard() {
+  return `<div class="splash"><div class="spin"></div><div>Connecting to live auction data…</div>
+  ${S.slow ? `<div class="notice warn" style="max-width:520px">This is taking longer than expected. Check that a Realtime Database exists and that <b>databaseURL</b> in the code matches the URL shown in Firebase Console -> Realtime Database. ${S.dbError === "other" ? "<br>" + esc(S.dbErrMsg || "") : ""}</div>` : ""}</div>`;
+}
+function permCard() {
+  return `<div class="card" style="max-width:640px;margin:30px auto"><h3>🔒 Database permission denied</h3>
+   <p class="muted" style="margin-bottom:12px">The Realtime Database rules are blocking this app. Publish the recommended rules in Firebase Console -> Realtime Database -> Rules.</p>
+   <button class="btn pri" data-action="help">Open setup help</button></div>`;
+}
+function helpModal() {
+  const uid = S.user ? S.user.uid : "";
+  return `<div class="modal-bg"><div class="card modal">
+    <h3 style="justify-content:space-between">Setup help <button class="btn sm" data-action="close-help">Close</button></h3>
+    <p class="muted small" style="margin-bottom:8px">Your account ID (UID)</p>
+    <div class="uidbox"><code id="uidText">${esc(uid)}</code><button class="btn sm" data-action="copy" data-what="uid">Copy</button></div>
+    <ol style="margin-top:14px">
+      <li><b>Enable sign-in:</b> Firebase Console -> Authentication -> Sign-in method -> enable <b>Email/Password</b> and <b>Google</b>. Add your hosting domain (e.g. <code>yourname.github.io</code>) in Authentication -> Settings -> Authorized domains.</li>
+      <li><b>Create the database:</b> Build -> Realtime Database -> Create database. If its URL differs from the <code>databaseURL</code> in the code, update it there.</li>
+      <li><b>Publish rules</b> (Rules tab) using the block below.</li>
+      <li><b>Set the first Admin:</b> in Realtime Database -> Data, add a node <code>admins</code> with a child whose <b>key is your UID</b> (above) and value <code>true</code>. Alternatively, if no admin exists, use the <i>Claim Admin</i> banner.</li>
+      <li><b>Run the event:</b> Leaders and players must sign in once so they appear in the Admin lists. Admin tab -> assign two Leaders + budgets, add players, then start from the Auction tab.</li>
+    </ol>
+    <div class="btn-row" style="margin-bottom:8px"><button class="btn sm" data-action="copy" data-what="rules">Copy rules</button></div>
+    <pre class="code" id="rulesText">${esc(RULES_TEXT)}</pre>
+    <p class="muted small" style="margin-top:10px">Note: these rules suit a trusted group. Leaders are allowed to write auction data so any Leader's device can lock in a sale when the 3-second hold ends.</p>
+  </div></div>`;
+}
+
+/* ===================== AUCTION VIEW ===================== */
+function viewAuction() {
+  return `<div class="auc-grid">
+    <section class="area-board">${boardHTML()}</section>
+    <aside class="area-left">${leadersPanel()}</aside>
+    <aside class="area-right">${logPanel()}${upNextPanel()}</aside>
+  </div>`;
+}
+function adminStripHTML() {
+  const c = S.cur || { status: "idle" };
+  const p = boardPlayer();
+  const q = queue();
+  let btns = "";
+  if (c.status === "idle") {
+    btns += `<button class="btn pri" data-action="next-player" ${q.length ? "" : "disabled"}>⏭ Next in queue</button>`;
+    const l = S.last;
+    if (l && l.type === "sold" && S.players[l.playerId] && S.players[l.playerId].status === "sold")
+      btns += `<button class="btn warn" data-action="undo-sale" data-pid="${esc(l.playerId)}">↩ Undo last sale</button>`;
+  } else if (!p) {
+    btns += `<button class="btn bad" data-action="clear-board">Clear board</button>`;
+  } else if (c.status === "ready") {
+    btns += `<button class="btn ok" data-action="start-bidding">▶ Start bidding</button>
+             <button class="btn" data-action="return-queue">↩ Return to queue</button>
+             <button class="btn bad" data-action="mark-unsold">Mark unsold</button>`;
+  } else if (c.status === "bidding") {
+    btns += `<button class="btn ok" data-action="confirm-sale" ${c.bidCount > 0 ? "" : "disabled"}>✔ Confirm sale now</button>
+             <button class="btn warn" data-action="reset-bidding">⟲ Reset bidding</button>
+             <button class="btn bad" data-action="mark-unsold">Mark unsold</button>
+             <button class="btn" data-action="return-queue">↩ Return to queue</button>`;
+  } else if (c.status === "closing") {
+    btns += `<button class="btn warn" data-action="confirm-sale">Retry finalize (if stuck)</button>`;
+  }
+  return `<div class="card strip"><div class="strip-title">🎛 Auction Control <span class="badge mut">${q.length} in queue</span></div><div class="btn-row">${btns}</div></div>`;
+}
+function boardHTML() {
+  const strip = isAdmin() ? adminStripHTML() : "";
+  const p = boardPlayer();
+  if (!p) return strip + idleBoard();
+  return strip + liveBoard(S.cur, p);
+}
+function idleBoard() {
+  const l = S.last;
+  let lastHTML = "";
+  if (l) {
+    lastHTML = l.type === "sold"
+      ? `<div class="notice last-card">🏆 Last sale: <b>${esc(l.playerName)}</b> → <b>${esc(l.leaderName)}</b> for <b>${fmt(l.price)}</b> pts</div>`
+      : `<div class="notice last-card">Last result: <b>${esc(l.playerName)}</b> went unsold.</div>`;
+  }
+  const n = queue().length;
+  return `<div class="card">${emptyState("🎤", "No player on the auction board", n ? `${n} player${n === 1 ? "" : "s"} waiting in the queue. The Admin will bring up the next one.` : "The queue is empty. The Admin can add players from the Admin tab.")}${lastHTML}</div>`;
+}
+function liveBoard(c, p) {
+  const lead = c.leaderUid ? S.leaders[c.leaderUid] : null;
+  const leadName = lead ? lead.name : (c.leaderName || "");
+  const st = { ready: ["READY", "warn"], bidding: ["LIVE", "live"], closing: ["LOCKING IN", "ok"] }[c.status] || ["", "mut"];
+  let timer = "";
+  if ((c.status === "bidding" || c.status === "closing") && c.bidCount > 0)
+    timer = `<div class="hold"><div class="hold-head"><span>⏱ Hold window</span><span id="holdText">3.0s</span></div><div class="bar"><i id="holdBar"></i></div><div class="muted small" style="margin-top:4px">The other Leader can counter-bid until the timer hits zero.</div></div>`;
+  else if (c.status === "bidding") timer = `<div class="muted small">The ${HOLD_MS / 1000}-second hold starts after the first bid.</div>`;
+  let leadLine;
+  if (leadName) leadLine = `Leading: <b>${esc(leadName)}</b>`;
+  else if (c.status === "ready") leadLine = `<span class="muted">Waiting for the Admin to start bidding…</span>`;
+  else leadLine = `<span class="muted">No bids yet. Be the first!</span>`;
+  return `<div class="card">
+    <div class="board-top"><span class="badge ${st[1]}">${st[0]}</span><span class="muted small">Base price ${fmt(c.basePrice || BASE_PRICE)} pts</span></div>
+    <div class="player-stage">
+      <div>${img(p.photoURL, "pimg", p.name)}</div>
+      <div class="pinfo">
+        <h2 class="pname">${esc(p.name)}</h2>
+        <div class="muted small">${p.type === "user" ? "Registered player" : "Custom player card"}</div>
+        <div class="price-box"><div class="lbl">${c.bidCount > 0 ? "Highest bid" : "Starting price"}</div><div class="price">${fmt(c.currentBid)}</div><div class="lbl">points</div></div>
+        <div class="leadline">${leadLine}</div>
+        ${timer}
+      </div>
+    </div>
+    <div class="bid-zone">${bidControls(c)}</div>
+  </div>`;
+}
+function bidControls(c) {
+  const me = myLeader();
+  if (!me) return `<div class="notice">👀 You're watching as a spectator. Only the two Leaders can place bids.</div>`;
+  if (c.status === "ready") return `<div class="notice">Bidding opens as soon as the Admin starts it. Your budget: <b>${fmt(me.budget)}</b> pts.</div>`;
+  if (c.status === "closing") return `<div class="notice">🔒 Locking in the sale…</div>`;
+  const leading = c.leaderUid === me.uid;
+  const budget = Number(me.budget) || 0;
+  const hasBids = c.bidCount > 0;
+  const min = hasBids ? c.currentBid + 1 : c.basePrice;
+  let btns = "";
+  if (!hasBids) {
+    const a = c.basePrice;
+    btns += `<button class="btn ok big" data-action="bid" data-amount="${a}" ${a > budget ? "disabled" : ""}>Bid ${fmt(a)}<br><small>(base price)</small></button>`;
+  }
+  QUICK_INC.forEach(inc => {
+    const a = c.currentBid + inc;
+    btns += `<button class="btn pri big" data-action="bid" data-amount="${a}" ${(leading || a > budget) ? "disabled" : ""}>+${fmt(inc)}<br><small>→ ${fmt(a)}</small></button>`;
+  });
+  const note = leading
+    ? `<div class="notice" style="margin-bottom:10px">✅ You're the highest bidder. Wait for a counter-bid or for the hold to finish.</div>`
+    : (min > budget ? `<div class="notice err" style="margin-bottom:10px">Not enough points to outbid. Your remaining budget is ${fmt(budget)}.</div>` : "");
+  return `${note}<div class="bid-grid">${btns}</div>
+    <div class="custom-bid"><input id="customBid" class="inp" type="number" inputmode="numeric" min="${min}" step="1" placeholder="Custom bid (min ${fmt(min)})" ${leading ? "disabled" : ""}>
+    <button class="btn ok" data-action="bid-custom" ${leading ? "disabled" : ""}>Place bid</button></div>
+    <div class="muted small" style="margin-top:8px">Your remaining budget: <b>${fmt(budget)}</b> pts</div>`;
+}
+function leadersPanel() {
+  const L = leadersList();
+  const c = S.cur || {};
+  const active = c.status === "bidding" || c.status === "closing";
+  let body = L.map(l => {
+    const team = teamOf(l.uid);
+    const leading = active && c.leaderUid === l.uid;
+    const isMe = S.user && l.uid === S.user.uid;
+    return `<div class="lcard ${leading ? "lead" : ""}">
+      <div class="lhead">${img(l.photoURL, "av lg", l.name)}
+        <div class="lmeta"><div class="lname">${esc(l.name)} ${isMe ? '<span class="badge mut">You</span>' : ""}</div><div class="muted small">Leader ${l.slot || ""}</div></div>
+        ${leading ? '<span class="badge live">LEADING</span>' : ""}</div>
+      <div class="lbud"><div class="lbl">Remaining points</div><div class="lnum">${fmt(l.budget)}</div></div>
+      <div class="lsub"><span>Spent ${fmt(spentOf(l.uid))}</span><span>${team.length} player${team.length === 1 ? "" : "s"}</span></div>
+      <div class="mini" data-sid="team_${esc(l.uid)}">${team.length ? team.map(p => `<div><span>${esc(p.name)}</span><span>${fmt(p.soldPrice)}</span></div>`).join("") : '<div><span class="muted">No players yet</span><span></span></div>'}</div>
+    </div>`;
+  }).join("");
+  if (L.length < 2) body += `<div class="notice" style="margin-top:12px">${L.length === 0 ? "No Leaders assigned yet." : "Waiting for the second Leader."} ${isAdmin() ? "Assign them in the Admin tab." : "The Admin is still setting things up."}</div>`;
+  return `<div class="card"><h3>👑 Leaders</h3>${body}</div>`;
+}
+function logPanel() {
+  const pid = S.cur && S.cur.playerId;
+  const arr = Object.entries(S.bids || {}).filter(([, b]) => b && b.playerId === pid && S.cur.status !== "idle")
+    .map(([k, b]) => ({ k, ...b }))
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0) || (a.k < b.k ? 1 : -1)).slice(0, 40);
+  const items = arr.length ? arr.map((b, i) => `<div class="it ${i === 0 ? "top1" : ""}"><span class="who">${esc(b.name)}<br><span class="muted small">${timeStr(b.ts)}</span></span><b>${fmt(b.amount)}</b></div>`).join("")
+    : emptyState("📜", "No bids yet", "Bids will appear here live.");
+  return `<div class="card"><h3>📜 Live bid log</h3><div class="log" data-sid="log">${items}</div></div>`;
+}
+function upNextPanel() {
+  const q = queue();
+  const items = q.slice(0, 6).map((p, i) => `<div class="li">${img(p.photoURL, "av", p.name)}<div class="grow">${esc(p.name)}</div><span class="tag">#${i + 1}</span></div>`).join("");
+  return `<div class="card"><h3>⏭ Up next <span class="badge mut">${q.length}</span></h3>${q.length ? items + (q.length > 6 ? `<div class="muted small" style="margin-top:6px">+ ${q.length - 6} more in queue</div>` : "") : emptyState("🗂", "Queue is empty", "")}</div>`;
+}
+
+/* ===================== RESULTS VIEW ===================== */
+function viewResults() {
+  const L = leadersList(), P = playersList();
+  const sold = P.filter(p => p.status === "sold");
+  const unsold = P.filter(p => p.status === "unsold");
+  const left = P.filter(p => p.status === "pool" || p.status === "live");
+  const total = sold.reduce((s, p) => s + (Number(p.soldPrice) || 0), 0);
+  const admin = isAdmin();
+  const stats = `<div class="stats">
+    <div class="stat"><b>${P.length}</b><span>Total players</span></div>
+    <div class="stat"><b>${sold.length}</b><span>Sold</span></div>
+    <div class="stat"><b>${left.length}</b><span>Remaining</span></div>
+    <div class="stat"><b>${unsold.length}</b><span>Unsold</span></div>
+    <div class="stat"><b>${fmt(total)}</b><span>Points spent</span></div></div>`;
+  const teams = L.length ? L.map(l => {
+    const team = teamOf(l.uid), spent = spentOf(l.uid);
+    return `<div class="card">
+      <div class="lhead">${img(l.photoURL, "av lg", l.name)}<div class="lmeta"><div class="lname">${esc(l.name)}</div><div class="muted small">Leader ${l.slot || ""}</div></div></div>
+      <div class="row2" style="margin:12px 0"><div class="stat"><b>${fmt(spent)}</b><span>Total spent</span></div><div class="stat"><b style="color:var(--ok)">${fmt(l.budget)}</b><span>Remaining (of ${fmt(l.initialBudget)})</span></div></div>
+      ${team.length ? team.map(p => `<div class="li">${img(p.photoURL, "av", p.name)}<div class="grow">${esc(p.name)}</div><span class="badge gold">${fmt(p.soldPrice)}</span>
+        ${admin ? `<div class="acts"><button class="btn sm warn" data-action="undo-sale" data-pid="${esc(p.id)}">Undo</button><button class="btn sm" data-action="reassign-sale" data-pid="${esc(p.id)}" ${L.length < 2 ? "disabled" : ""}>Reassign</button></div>` : ""}</div>`).join("")
+        : emptyState("🧑‍🤝‍🧑", "No players acquired yet", "")}
+    </div>`;
+  }).join("") : `<div class="card span2">${emptyState("👑", "No Leaders assigned yet", "Results will appear once the auction starts.")}</div>`;
+  const other = `<div class="card" style="margin-top:16px"><h3>Remaining &amp; unsold players</h3>
+    ${(left.length + unsold.length) ? [...left.map(p => ({ p, t: p.status === "live" ? ["On board", "live"] : ["In queue", "mut"] })), ...unsold.map(p => ({ p, t: ["Unsold", "warn"] }))]
+      .map(({ p, t }) => `<div class="li">${img(p.photoURL, "av", p.name)}<div class="grow">${esc(p.name)}</div><span class="badge ${t[1]}">${t[0]}</span></div>`).join("")
+      : emptyState("✅", "Nobody left", "All players have been assigned.")}</div>`;
+  return stats + `<div class="res-grid">${teams}</div>` + other;
+}
+
+/* ===================== ADMIN VIEW ===================== */
+function viewAdmin() {
+  return `<div class="adm-grid">
+    ${leadersCard()}
+    ${customPlayerCard()}
+    ${addUsersCard()}
+    ${dangerCard()}
+    ${poolCard()}
+  </div>`;
+}
+function leadersCard() {
+  const users = usersList();
+  const L = leadersList();
+  const cur = [1, 2].map(s => L.find(l => l.slot === s));
+  const opts = s => `<option value="">— Select user —</option>` + users.map(u => `<option value="${esc(u.uid)}" ${cur[s - 1] && cur[s - 1].uid === u.uid ? "selected" : ""}>${esc(nameOf(u))}${u.email ? " (" + esc(u.email) + ")" : ""}</option>`).join("");
+  const adj = L.map(l => `<div class="li">${img(l.photoURL, "av", l.name)}<div class="grow"><b>${esc(l.name)}</b><br><span class="muted small">Remaining ${fmt(l.budget)} / Starting ${fmt(l.initialBudget)}</span></div>
+     <input id="adj_${esc(l.uid)}" class="inp" style="width:110px" type="number" step="1" placeholder="± points"><button class="btn sm pri" data-action="adjust-budget" data-uid="${esc(l.uid)}">Apply</button></div>`).join("");
+  return `<div class="card"><h3>👑 Leaders &amp; budgets</h3>
+    ${users.length < 2 ? `<div class="notice warn" style="margin-bottom:12px">Fewer than two registered users found. Ask the leaders to sign in once so they show up here.</div>` : ""}
+    ${[1, 2].map(s => `<div class="row2"><div class="field"><label for="ldSel${s}">Leader ${s}</label><select id="ldSel${s}" class="inp">${opts(s)}</select></div>
+      <div class="field"><label for="ldBud${s}">Starting budget (points)${cur[s - 1] ? " - new leaders only" : ""}</label><input id="ldBud${s}" class="inp" type="number" min="0" step="1" value="10000"></div></div>`).join("")}
+    <button class="btn pri" data-action="save-leaders">Save leaders</button>
+    ${L.length ? `<h3 style="margin-top:18px">Adjust budgets</h3><div class="muted small" style="margin-bottom:6px">Enter a positive or negative number to add or remove points.</div>${adj}` : ""}
+  </div>`;
+}
+function customPlayerCard() {
+  const busy = !!S.busy.cp;
+  return `<div class="card"><h3>🃏 Create custom player card</h3>
+    <div class="field"><label for="cpName">Player name *</label><input id="cpName" class="inp" maxlength="40" placeholder="e.g. Alex Morgan" ${busy ? "disabled" : ""}></div>
+    <div class="field"><label>Photo (optional)</label>
+      <div class="photo-pick">
+        <img class="prev" src="${esc(S.customPreview || DEFAULT_AVATAR)}" alt="Preview">
+        <label class="btn file-btn">📷 Choose photo<input id="cpFile" type="file" accept="image/*" ${busy ? "disabled" : ""}></label>
+        ${S.customFile ? `<button class="btn sm bad" data-action="remove-photo" ${busy ? "disabled" : ""}>Remove</button><span class="muted small ellipsis" style="max-width:160px">${esc(S.customFile.name)}</span>` : '<span class="muted small">Default avatar will be used</span>'}
+      </div></div>
+    <button class="btn ok" data-action="add-custom" ${busy ? "disabled" : ""}>${busy ? '<span class="spin"></span> Saving…' : "Add to player pool"}</button>
+  </div>`;
+}
+function addUsersCard() {
+  const taken = new Set(playersList().filter(p => p.type === "user").map(p => p.userUid));
+  const avail = usersList().filter(u => !S.leaders[u.uid] && !taken.has(u.uid));
+  return `<div class="card"><h3>🙋 Add registered users as players</h3>
+    ${avail.length ? `<div class="users-list" data-sid="ulist">${avail.map(u => `<label for="au_${esc(u.uid)}"><input type="checkbox" name="addUser" id="au_${esc(u.uid)}" value="${esc(u.uid)}">${img(u.photoURL, "av", nameOf(u))}<span class="wrapword" style="min-width:0">${esc(nameOf(u))}<br><span class="muted small">${esc(u.email || "")}</span></span></label>`).join("")}</div>
+      <button class="btn pri" data-action="add-users">Add selected users</button>`
+      : emptyState("👥", "No eligible users", "Everyone registered is already a leader or in the player pool.")}
+  </div>`;
+}
+function dangerCard() {
+  return `<div class="card"><h3>⚠️ Auction maintenance</h3>
+    <p class="muted small" style="margin-bottom:10px">Reset sends every player back to the queue, restores each Leader's starting budget and clears the board.</p>
+    <button class="btn bad" data-action="reset-all">Reset entire auction</button></div>`;
+}
+function poolCard() {
+  const P = playersList();
+  const q = queue();
+  const rank = { live: 0, pool: 1, unsold: 2, sold: 3 };
+  const sorted = [...P].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || (a.order || 0) - (b.order || 0));
+  const canPush = !boardPlayer();
+  const rows = sorted.map(p => {
+    let badge, acts = "";
+    if (p.status === "pool") {
+      const i = q.findIndex(x => x.id === p.id);
+      badge = '<span class="badge mut">In queue</span>';
+      acts = `<button class="btn sm" data-action="move" data-pid="${esc(p.id)}" data-dir="-1" ${i <= 0 ? "disabled" : ""} title="Move up">▲</button>
+              <button class="btn sm" data-action="move" data-pid="${esc(p.id)}" data-dir="1" ${i >= q.length - 1 ? "disabled" : ""} title="Move down">▼</button>
+              <button class="btn sm ok" data-action="push-player" data-pid="${esc(p.id)}" ${canPush ? "" : "disabled"}>Put on board</button>
+              <button class="btn sm bad" data-action="remove-player" data-pid="${esc(p.id)}">Remove</button>`;
+    } else if (p.status === "live") badge = '<span class="badge live">On board</span>';
+    else if (p.status === "unsold") {
+      badge = '<span class="badge warn">Unsold</span>';
+      acts = `<button class="btn sm" data-action="requeue" data-pid="${esc(p.id)}">Back to queue</button><button class="btn sm bad" data-action="remove-player" data-pid="${esc(p.id)}">Remove</button>`;
+    } else {
+      const l = S.leaders[p.soldTo];
+      badge = `<span class="badge ok">Sold to ${esc(l ? l.name : "?")} · ${fmt(p.soldPrice)}</span>`;
+    }
+    return `<div class="li">${img(p.photoURL, "av", p.name)}<div class="grow">${esc(p.name)} <span class="tag">${p.type === "user" ? "user" : "custom"}</span></div>${badge}<div class="acts">${acts}</div></div>`;
+  }).join("");
+  return `<div class="card span2"><h3>🗂 Player pool &amp; queue <span class="badge mut">${P.length}</span></h3>
+    ${!canPush ? `<div class="notice" style="margin-bottom:10px">A player is on the board. Finish or return them before bringing up the next one.</div>` : ""}
+    <div class="scroll" data-sid="pool">${P.length ? rows : emptyState("🃏", "No players yet", "Add registered users or create custom player cards above.")}</div></div>`;
+}
+
+/* ===================== ADMIN / AUCTION ACTIONS ===================== */
+async function claimAdmin() {
+  if (!confirm("Claim the Admin role for your account? This only works while no admin exists.")) return;
+  await safe("Claim admin", async () => { await set(ref(db, "admins/" + S.user.uid), true); toast("You are now the Admin.", "ok"); });
+}
+
+async function saveLeaders() {
+  if (!isAdmin()) return;
+  const sel = [1, 2].map(s => ({ slot: s, uid: $("#ldSel" + s)?.value || "", bud: Math.floor(Number($("#ldBud" + s)?.value)) }));
+  if (!sel[0].uid || !sel[1].uid) return toast("Select a user for both Leader slots.", "err");
+  if (sel[0].uid === sel[1].uid) return toast("The two Leaders must be different users.", "err");
+  for (const x of sel) {
+    if (!S.leaders[x.uid] && (!Number.isFinite(x.bud) || x.bud < 0)) return toast("Enter a valid starting budget (0 or more) for new Leaders.", "err");
+    if (!S.users[x.uid]) return toast("Selected user no longer exists.", "err");
+  }
+  const keep = new Set(sel.map(x => x.uid));
+  const removed = leadersList().filter(l => !keep.has(l.uid));
+  for (const r of removed) {
+    if (teamOf(r.uid).length) return toast(`Cannot replace ${r.name}: they already own players. Undo those sales or reset the auction first.`, "err", 6000);
+    if (S.cur && S.cur.leaderUid === r.uid && S.cur.status !== "idle") return toast("Clear the live auction board before replacing a Leader.", "err");
+  }
+  const up = {};
+  removed.forEach(r => { up["leaders/" + r.uid] = null; });
+  sel.forEach(x => {
+    const u = S.users[x.uid], ex = S.leaders[x.uid];
+    if (ex) { up["leaders/" + x.uid + "/slot"] = x.slot; up["leaders/" + x.uid + "/name"] = nameOf(u); up["leaders/" + x.uid + "/photoURL"] = u.photoURL || ""; }
+    else {
+      up["leaders/" + x.uid] = { uid: x.uid, name: nameOf(u), email: u.email || "", photoURL: u.photoURL || "", slot: x.slot, budget: x.bud, initialBudget: x.bud };
+      // a new leader cannot also sit in the player pool
+      playersList().filter(p => p.type === "user" && p.userUid === x.uid && (p.status === "pool" || p.status === "unsold")).forEach(p => { up["players/" + p.id] = null; });
+    }
+  });
+  await safe("Save leaders", async () => { await update(ref(db), up); toast("Leaders saved.", "ok"); });
+}
+async function adjustBudget(uid) {
+  if (!isAdmin()) return;
+  const inp = document.getElementById("adj_" + uid);
+  const v = Math.trunc(Number(inp?.value));
+  if (!Number.isFinite(v) || v === 0) return toast("Enter a non-zero number of points (use a minus sign to remove points).", "err");
+  await safe("Adjust budget", async () => {
+    const snap = await get(ref(db, "leaders/" + uid));
+    const l = snap.val(); if (!l) return toast("Leader not found.", "err");
+    const nb = (Number(l.budget) || 0) + v;
+    if (nb < 0) return toast("Budget cannot drop below 0.", "err");
+    await update(ref(db, "leaders/" + uid), { budget: nb, initialBudget: (Number(l.initialBudget) || 0) + v });
+    if (inp) inp.value = "";
+    toast(`${l.name}'s budget is now ${fmt(nb)} pts.`, "ok");
+  });
+}
+async function addSelectedUsers() {
+  if (!isAdmin()) return;
+  const ids = [...document.querySelectorAll('input[name="addUser"]:checked')].map(i => i.value);
+  if (!ids.length) return toast("Tick at least one user to add.", "err");
+  const up = {}; const base = Date.now();
+  ids.forEach((uid, i) => {
+    const u = S.users[uid]; if (!u || S.leaders[uid]) return;
+    const key = push(ref(db, "players")).key;
+    up["players/" + key] = { name: nameOf(u), photoURL: u.photoURL || "", type: "user", userUid: uid, status: "pool", order: base + i, createdAt: serverTimestamp() };
+  });
+  if (!Object.keys(up).length) return toast("Nothing to add.", "err");
+  await safe("Add players", async () => { await update(ref(db), up); toast(`${Object.keys(up).length} player(s) added to the pool.`, "ok"); });
+}
+async function uploadImgbb(file) {
+  const fd = new FormData(); fd.append("image", file);
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 40000);
+  let res;
+  try { res = await fetch(IMGBB_URL, { method: "POST", body: fd, signal: ctl.signal }); }
+  catch (e) { throw new Error(e.name === "AbortError" ? "Upload timed out" : "Network error while uploading"); }
+  finally { clearTimeout(to); }
+  let json;
+  try { json = await res.json(); } catch (_) { throw new Error("Unexpected response from ImgBB (HTTP " + res.status + ")"); }
+  if (!res.ok || !json.success) throw new Error((json && json.error && json.error.message) || ("ImgBB error " + res.status));
+  return json.data.url || json.data.display_url;
+}
+async function addCustomPlayer() {
+  if (!isAdmin() || S.busy.cp) return;
+  const name = ($("#cpName")?.value || "").trim();
+  if (!name) return toast("Player name is required.", "err");
+  if (name.length > 40) return toast("Player name is too long (max 40 characters).", "err");
+  S.busy.cp = true; scheduleRender();
+  try {
+    let url = "";
+    if (S.customFile) {
+      try { url = await uploadImgbb(S.customFile); }
+      catch (e) {
+        if (!confirm("Photo upload failed (" + (e.message || e) + ").\nAdd the player with the default avatar instead?")) return;
+      }
+    }
+    const key = push(ref(db, "players")).key;
+    await set(ref(db, "players/" + key), { name, photoURL: url, type: "custom", status: "pool", order: Date.now(), createdAt: serverTimestamp() });
+    toast(`${name} added to the pool.`, "ok");
+    const ni = $("#cpName"); if (ni) ni.value = "";
+    clearCustomFile();
+  } catch (e) { console.error(e); toast("Could not add player: " + errText(e), "err", 5500); }
+  finally { S.busy.cp = false; scheduleRender(); }
+}
+function clearCustomFile() {
+  if (S.customPreview) { try { URL.revokeObjectURL(S.customPreview); } catch (_) {} }
+  S.customFile = null; S.customPreview = "";
+}
+async function pushToBoard(pid) {
+  if (!isAdmin()) return;
+  const p = S.players[pid]; if (!p) return;
+  if (boardPlayer()) return toast("Another player is already on the board.", "err");
+  if (p.status !== "pool" && p.status !== "unsold") return toast("This player is not available.", "err");
+  await safe("Put on board", () => update(ref(db), {
+    ["players/" + pid + "/status"]: "live",
+    "auction/current": { playerId: pid, status: "ready", basePrice: BASE_PRICE, currentBid: BASE_PRICE, bidCount: 0, holdEndsAt: 0 },
+    "auction/bids": null
+  }));
+}
+async function nextPlayer() {
+  const q = queue(); if (!q.length) return toast("The queue is empty.", "err");
+  await pushToBoard(q[0].id);
+}
+async function startBidding() {
+  if (!isAdmin()) return;
+  await safe("Start bidding", async () => {
+    const r = await runTransaction(ref(db, "auction/current"), cur => {
+      if (!cur || cur.status !== "ready") return;
+      return { ...cur, status: "bidding", startedAt: nowSrv() };
+    });
+    if (!r.committed) toast("Bidding could not be started (board state changed).", "err");
+  });
+}
+async function resetBidding() {
+  if (!isAdmin()) return;
+  const c = S.cur; if (!boardPlayer()) return;
+  if (c.status === "closing") return toast("Sale is being locked in. Try again in a moment.", "err");
+  if (c.bidCount > 0 && !confirm("Clear all bids and reset the price to " + fmt(BASE_PRICE) + "?")) return;
+  await safe("Reset bidding", () => update(ref(db), {
+    "auction/current": { playerId: c.playerId, status: "ready", basePrice: BASE_PRICE, currentBid: BASE_PRICE, bidCount: 0, holdEndsAt: 0 },
+    "auction/bids": null
+  }));
+}
+async function markUnsold() {
+  if (!isAdmin()) return;
+  const c = S.cur, p = boardPlayer(); if (!p) return;
+  if (c.status === "closing") return toast("Sale is being locked in. Try again in a moment.", "err");
+  if (c.bidCount > 0 && !confirm(`There are active bids. Mark ${p.name} as unsold anyway?`)) return;
+  await safe("Mark unsold", () => update(ref(db), {
+    ["players/" + c.playerId + "/status"]: "unsold",
+    "auction/current": { status: "idle" }, "auction/bids": null,
+    "auction/last": { type: "unsold", playerId: c.playerId, playerName: p.name, ts: serverTimestamp() }
+  }));
+}
+async function returnToQueue() {
+  if (!isAdmin()) return;
+  const c = S.cur, p = boardPlayer(); if (!p) return;
+  if (c.status === "closing") return toast("Sale is being locked in. Try again in a moment.", "err");
+  if (c.bidCount > 0 && !confirm("Discard the current bids and return the player to the front of the queue?")) return;
+  const orders = queue().map(x => x.order || 0);
+  const front = (orders.length ? Math.min(...orders) : 0) - 1;
+  await safe("Return to queue", () => update(ref(db), {
+    ["players/" + c.playerId + "/status"]: "pool", ["players/" + c.playerId + "/order"]: front,
+    "auction/current": { status: "idle" }, "auction/bids": null
+  }));
+}
+async function clearBoard() {
+  if (!isAdmin()) return;
+  if (!confirm("Clear the auction board?")) return;
+  const up = { "auction/current": { status: "idle" }, "auction/bids": null };
+  const c = S.cur; if (c && c.playerId && S.players[c.playerId] && S.players[c.playerId].status === "live") up["players/" + c.playerId + "/status"] = "pool";
+  await safe("Clear board", () => update(ref(db), up));
+}
+async function movePlayer(pid, dir) {
+  if (!isAdmin()) return;
+  const q = queue(); const i = q.findIndex(p => p.id === pid); const j = i + dir;
+  if (i < 0 || j < 0 || j >= q.length) return;
+  [q[i], q[j]] = [q[j], q[i]];
+  const up = {}; q.forEach((p, idx) => { up["players/" + p.id + "/order"] = idx * 1000; });
+  await safe("Reorder queue", () => update(ref(db), up));
+}
+async function removePlayer(pid) {
+  if (!isAdmin()) return;
+  const p = S.players[pid]; if (!p) return;
+  if (p.status !== "pool" && p.status !== "unsold") return toast("Only queued or unsold players can be removed.", "err");
+  if (!confirm(`Remove ${p.name} from the player pool?`)) return;
+  await safe("Remove player", () => set(ref(db, "players/" + pid), null));
+}
+async function requeue(pid) {
+  if (!isAdmin()) return;
+  const p = S.players[pid]; if (!p || p.status !== "unsold") return;
+  await safe("Back to queue", () => update(ref(db, "players/" + pid), { status: "pool", order: Date.now() }));
+}
+async function undoSale(pid) {
+  if (!isAdmin()) return;
+  const p = S.players[pid]; if (!p || p.status !== "sold") return toast("That sale no longer exists.", "err");
+  const lname = (S.leaders[p.soldTo] || {}).name || "the leader";
+  if (!confirm(`Undo the sale of ${p.name}?\n${fmt(p.soldPrice)} points will be refunded to ${lname} and the player returns to the front of the queue.`)) return;
+  await safe("Undo sale", async () => {
+    const orders = queue().map(x => x.order || 0);
+    const front = (orders.length ? Math.min(...orders) : 0) - 1;
+    const up = {
+      ["players/" + pid + "/status"]: "pool", ["players/" + pid + "/soldTo"]: null, ["players/" + pid + "/soldPrice"]: null,
+      ["players/" + pid + "/soldAt"]: null, ["players/" + pid + "/order"]: front
+    };
+    if (S.leaders[p.soldTo]) {
+      const b = Number((await get(ref(db, "leaders/" + p.soldTo + "/budget"))).val()) || 0;
+      up["leaders/" + p.soldTo + "/budget"] = b + (Number(p.soldPrice) || 0);
+    }
+    if (S.last && S.last.playerId === pid) up["auction/last"] = null;
+    await update(ref(db), up);
+    toast(`Sale undone. ${p.name} is back in the queue.`, "ok");
+  });
+}
+async function reassignSale(pid) {
+  if (!isAdmin()) return;
+  const p = S.players[pid]; if (!p || p.status !== "sold") return;
+  const other = leadersList().find(l => l.uid !== p.soldTo);
+  if (!other) return toast("There is no other Leader to reassign to.", "err");
+  const old = S.leaders[p.soldTo];
+  const price = Number(p.soldPrice) || 0;
+  if (!confirm(`Move ${p.name} from ${old ? old.name : "?"} to ${other.name} for ${fmt(price)} points?`)) return;
+  await safe("Reassign sale", async () => {
+    const ob = Number((await get(ref(db, "leaders/" + other.uid + "/budget"))).val()) || 0;
+    if (ob < price) return toast(`${other.name} only has ${fmt(ob)} points, not enough for ${fmt(price)}.`, "err", 5500);
+    const up = { ["players/" + pid + "/soldTo"]: other.uid, ["leaders/" + other.uid + "/budget"]: ob - price };
+    if (old) { const b = Number((await get(ref(db, "leaders/" + old.uid + "/budget"))).val()) || 0; up["leaders/" + old.uid + "/budget"] = b + price; }
+    await update(ref(db), up);
+    toast(`${p.name} reassigned to ${other.name}.`, "ok");
+  });
+}
+async function resetAll() {
+  if (!isAdmin()) return;
+  if (!confirm("Reset the ENTIRE auction?\nAll players return to the queue and budgets are restored to their starting values.")) return;
+  if (!confirm("Are you absolutely sure? This cannot be undone.")) return;
+  const up = { "auction/current": { status: "idle" }, "auction/bids": null, "auction/last": null };
+  playersList().forEach(p => {
+    if (p.status !== "pool") {
+      up["players/" + p.id + "/status"] = "pool"; up["players/" + p.id + "/soldTo"] = null;
+      up["players/" + p.id + "/soldPrice"] = null; up["players/" + p.id + "/soldAt"] = null;
+    }
+  });
+  leadersList().forEach(l => { up["leaders/" + l.uid + "/budget"] = Number(l.initialBudget) || 0; });
+  await safe("Reset auction", async () => { await update(ref(db), up); toast("Auction reset.", "ok"); });
+}
+
+/* ===================== BIDDING & FINALIZE ===================== */
+async function placeBid(amount) {
+  const me = myLeader();
+  if (!me) return toast("Only Leaders can place bids.", "err");
+  amount = Math.floor(Number(amount));
+  if (!Number.isFinite(amount) || amount <= 0) return toast("Enter a valid bid amount.", "err");
+  const budget = Number((S.leaders[me.uid] || {}).budget) || 0;
+  if (amount > budget) return toast(`Insufficient budget. You have ${fmt(budget)} pts left.`, "err");
+  if (S.bidBusy) return;
+  S.bidBusy = true;
+  let reason = "";
+  try {
+    const res = await runTransaction(ref(db, "auction/current"), cur => {
+      reason = "";
+      if (!cur || cur.status !== "bidding") { reason = "Bidding is not open right now."; return; }
+      const t = nowSrv();
+      if (cur.bidCount > 0 && t >= cur.holdEndsAt) { reason = "The hold window just ended. The sale is being locked in."; return; }
+      if (cur.leaderUid === me.uid) { reason = "You are already the highest bidder."; return; }
+      const min = cur.bidCount > 0 ? cur.currentBid + 1 : cur.basePrice;
+      if (amount < min) { reason = `Too late: the price is now ${fmt(cur.currentBid)}. Minimum bid is ${fmt(min)}.`; return; }
+      return { ...cur, currentBid: amount, leaderUid: me.uid, leaderName: me.name, bidCount: (cur.bidCount || 0) + 1, holdEndsAt: t + HOLD_MS, lastBidAt: t };
+    });
+    if (!res.committed) { toast(reason || "Bid was not accepted. Please try again.", "err"); return; }
+    const pid = res.snapshot.val().playerId;
+    push(ref(db, "auction/bids"), { playerId: pid, leaderUid: me.uid, name: me.name, amount, ts: serverTimestamp() }).catch(e => console.warn("bid log", e));
+    const ci = $("#customBid"); if (ci) ci.value = "";
+  } catch (e) { console.error(e); toast("Bid failed: " + errText(e), "err", 5000); }
+  finally { S.bidBusy = false; }
+}
+function placeCustomBid() {
+  const v = $("#customBid")?.value;
+  if (v === undefined || v === "") return toast("Type your bid amount first.", "err");
+  placeBid(v);
+}
+
+async function finalizeSale(force) {
+  if (finalizing) return;
+  finalizing = true;
+  let reason = "";
+  try {
+    let win = null;
+    const r = await runTransaction(ref(db, "auction/current"), cur => {
+      reason = "";
+      if (!cur) return;
+      const t = nowSrv();
+      if (cur.status === "bidding") {
+        if (!(cur.bidCount > 0 && cur.leaderUid)) { reason = "There are no bids to confirm yet."; return; }
+        if (!force && t < cur.holdEndsAt) { reason = "Hold window still running."; return; }
+        win = { ...cur };
+        return { ...cur, status: "closing", closingAt: t };
+      }
+      if (cur.status === "closing") {
+        if (t - (cur.closingAt || 0) > 6000) { win = { ...cur }; return { ...cur, closingAt: t }; }
+        reason = "The sale is already being locked in.";
+        return;
+      }
+      reason = "Nothing to finalize.";
+    });
+    if (!r.committed || !win) { if (force && reason) toast(reason, "info"); return; }
+
+    const pSnap = await get(ref(db, "players/" + win.playerId));
+    const p = pSnap.val();
+    if (!p || p.status !== "live") {
+      // already processed elsewhere, or player was removed
+      if (!p) await update(ref(db), { "auction/current": { status: "idle" }, "auction/bids": null });
+      return;
+    }
+    const lSnap = await get(ref(db, "leaders/" + win.leaderUid));
+    const leader = lSnap.val();
+    const budget = leader ? Number(leader.budget) || 0 : -1;
+    if (!leader || budget < win.currentBid) {
+      await update(ref(db), {
+        "auction/current": { playerId: win.playerId, status: "ready", basePrice: BASE_PRICE, currentBid: BASE_PRICE, bidCount: 0, holdEndsAt: 0 },
+        "auction/bids": null
+      });
+      toast(`Sale cancelled: ${leader ? leader.name : "the leading bidder"} no longer has enough points. Bidding was reset.`, "err", 6000);
+      return;
+    }
+    await update(ref(db), {
+      ["leaders/" + win.leaderUid + "/budget"]: budget - win.currentBid,
+      ["players/" + win.playerId + "/status"]: "sold",
+      ["players/" + win.playerId + "/soldTo"]: win.leaderUid,
+      ["players/" + win.playerId + "/soldPrice"]: win.currentBid,
+      ["players/" + win.playerId + "/soldAt"]: serverTimestamp(),
+      "auction/current": { status: "idle" },
+      "auction/bids": null,
+      "auction/last": { type: "sold", playerId: win.playerId, playerName: p.name, leaderUid: win.leaderUid, leaderName: leader.name, price: win.currentBid, ts: serverTimestamp() }
+    });
+  } catch (e) { console.error("finalize", e); toast("Could not finalize the sale: " + errText(e), "err", 5500); }
+  finally { finalizing = false; }
+}
+
+function autoFinalizeCheck() {
+  if (!S.user || finalizing || !DATA_KEYS.every(k => S.loaded[k])) return;
+  if (!(isAdmin() || myLeader())) return;
+  const c = S.cur; if (!c) return;
+  const t = nowSrv();
+  if (c.status === "bidding" && c.bidCount > 0 && t >= (c.holdEndsAt || 0) + 100) {
+    if (Date.now() - lastFinTry < 2500) return;
+    lastFinTry = Date.now(); finalizeSale(false);
+  } else if (c.status === "closing" && t - (c.closingAt || 0) > 8000) {
+    if (Date.now() - lastFinTry < 4000) return;
+    lastFinTry = Date.now(); finalizeSale(true);
+  }
+}
+
+/* ===================== TIMER ===================== */
+function tickUI() {
+  const t = document.getElementById("holdText"), b = document.getElementById("holdBar");
+  if (!t || !b) return;
+  const c = S.cur || {};
+  if (c.status === "closing") { t.textContent = "Locking in…"; b.style.width = "0%"; return; }
+  if (c.status === "bidding" && c.bidCount > 0) {
+    const rem = Math.max(0, (c.holdEndsAt || 0) - nowSrv());
+    t.textContent = rem > 0 ? (rem / 1000).toFixed(1) + "s" : "Locking in…";
+    b.style.width = Math.min(100, rem / HOLD_MS * 100) + "%";
+    b.className = rem < 1000 ? "danger" : "";
+  }
+}
+setInterval(() => { tickUI(); autoFinalizeCheck(); }, 100);
+
+/* ===================== EVENTS ===================== */
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-action]");
+  if (!el) { if (e.target.classList && e.target.classList.contains("modal-bg")) { S.help = false; scheduleRender(); } return; }
+  if (el.disabled) return;
+  const d = el.dataset;
+  switch (d.action) {
+    case "auth-mode": S.authMode = d.mode; S.authError = ""; S.authInfo = ""; scheduleRender(); break;
+    case "auth-submit": doAuth(); break;
+    case "auth-google": doGoogle(); break;
+    case "auth-reset": doReset(); break;
+    case "logout": signOut(auth).catch(err => toast("Sign out failed: " + errText(err), "err")); break;
+    case "tab": S.tab = d.tab; scheduleRender(); window.scrollTo({ top: 0 }); break;
+    case "help": S.help = true; scheduleRender(); break;
+    case "close-help": S.help = false; scheduleRender(); break;
+    case "copy": {
+      const text = d.what === "uid" ? (S.user ? S.user.uid : "") : RULES_TEXT;
+      const done = () => toast("Copied to clipboard.", "ok", 1800);
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast("Copy failed. Select the text manually.", "err"));
+      else { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); done(); } catch (_) { toast("Copy failed.", "err"); } ta.remove(); }
+      break;
+    }
+    case "claim-admin": claimAdmin(); break;
+    case "bid": placeBid(d.amount); break;
+    case "bid-custom": placeCustomBid(); break;
+    case "next-player": nextPlayer(); break;
+    case "start-bidding": startBidding(); break;
+    case "reset-bidding": resetBidding(); break;
+    case "confirm-sale": if (isAdmin()) finalizeSale(true); break;
+    case "mark-unsold": markUnsold(); break;
+    case "return-queue": returnToQueue(); break;
+    case "clear-board": clearBoard(); break;
+    case "undo-sale": undoSale(d.pid); break;
+    case "reassign-sale": reassignSale(d.pid); break;
+    case "save-leaders": saveLeaders(); break;
+    case "adjust-budget": adjustBudget(d.uid); break;
+    case "add-users": addSelectedUsers(); break;
+    case "add-custom": addCustomPlayer(); break;
+    case "remove-photo": clearCustomFile(); scheduleRender(); break;
+    case "push-player": pushToBoard(d.pid); break;
+    case "move": movePlayer(d.pid, Number(d.dir)); break;
+    case "remove-player": removePlayer(d.pid); break;
+    case "requeue": requeue(d.pid); break;
+    case "reset-all": resetAll(); break;
+  }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && S.help) { S.help = false; scheduleRender(); return; }
+  if (e.key !== "Enter") return;
+  const id = e.target && e.target.id;
+  if (id === "customBid") { e.preventDefault(); placeCustomBid(); }
+  else if (id === "authEmail" || id === "authPass" || id === "authName") { e.preventDefault(); doAuth(); }
+  else if (id === "cpName") { e.preventDefault(); addCustomPlayer(); }
+});
+document.addEventListener("change", e => {
+  if (!e.target || e.target.id !== "cpFile") return;
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  if (!/^image\//.test(f.type)) { toast("Please choose an image file (JPG, PNG, GIF, WEBP).", "err"); e.target.value = ""; return; }
+  if (f.size > MAX_IMG_BYTES) { toast("Image is too large (max 10 MB).", "err"); e.target.value = ""; return; }
+  clearCustomFile();
+  S.customFile = f; S.customPreview = URL.createObjectURL(f);
+  scheduleRender();
+});
+
+if (!initError) render(); else render();
+</script>
+</body>
+</html>
